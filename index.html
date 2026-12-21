@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Nursing Room Finder</title>
+<meta name="description" content="Find clean, comfy nursing rooms near you in malls, stations and airports. See what's inside and read ratings from other parents.">
+<meta name="theme-color" content="#5ec8ff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nursing Rooms">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23" fill="#ff7ec4"/><path d="M24 36s-11-6.6-11-14.2A6.3 6.3 0 0 1 24 18a6.3 6.3 0 0 1 11 3.8C35 29.4 24 36 24 36z" fill="#fff"/></svg>
+    <h1 id="appName">Nursing Room Finder</h1>
+  </div>
+  <button class="btn pink" id="addBtn" type="button">+ Add room</button>
+</header>
+
+<div class="banner" id="banner" hidden></div>
+
+<main class="layout">
+  <section class="mapwrap" aria-label="Map">
+    <div id="map"></div>
+    <button class="locate" id="locateBtn" type="button" aria-label="Show rooms near me">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+      <span>Near me</span>
+    </button>
+    <div class="pickhint" id="pickHint" hidden>Move the map so the pin sits on the room, then tap <b>Use this spot</b>
+      <div class="pickbtns"><button class="btn ghost sm" id="pickCancel" type="button">Cancel</button><button class="btn pink sm" id="pickOk" type="button">Use this spot</button></div></div>
+    <div class="crosshair" id="crosshair" hidden aria-hidden="true"></div>
+  </section>
+
+  <section class="panel" aria-label="Nursing rooms">
+    <form class="search" id="searchForm" role="search">
+      <input id="q" type="search" placeholder="Search a mall, area or MRT" aria-label="Search" autocomplete="off">
+    </form>
+    <div class="chips" id="chips" aria-label="Must have"></div>
+    <div class="listhead"><span id="count">Loading rooms…</span>
+      <label class="sortl">Sort <select id="sort"><option value="near">Nearest</option><option value="top">Best rated</option><option value="most">Most reviewed</option><option value="az">A–Z</option></select></label>
+    </div>
+    <ul class="list" id="list"></ul>
+  </section>
+</main>
+
+<dialog id="roomDlg" class="sheet" aria-labelledby="rTitle"><div id="roomBody"></div></dialog>
+
+<dialog id="addDlg" class="sheet" aria-labelledby="aTitle">
+  <div class="sh"><h2 id="aTitle">Add a nursing room</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+  <form class="form" id="addForm">
+    <label>Place name<input id="aVenue" required maxlength="80" placeholder="e.g. Tampines Mall"></label>
+    <div class="two">
+      <label>Type of place<select id="aKind"></select></label>
+      <label>Area<input id="aArea" maxlength="60" placeholder="e.g. Tampines"></label>
+    </div>
+    <label>Address<input id="aAddr" maxlength="140" placeholder="Street, postal code"></label>
+    <label>Where inside<input id="aSpot" required maxlength="160" placeholder="e.g. Level 2, near Lift Lobby A"></label>
+    <div class="locrow"><span id="aLoc">No location yet</span>
+      <button class="btn ghost sm" type="button" id="aGps">Use my GPS</button>
+      <button class="btn ghost sm" type="button" id="aPick">Pick on map</button></div>
+    <div class="two">
+      <label>Size<select id="aSize"><option value="">Not sure</option><option value="S">Small (1 parent)</option><option value="M">Medium (2–4)</option><option value="L">Large (5+)</option></select></label>
+      <label>Nursing seats<input id="aSeats" type="number" min="0" max="50" inputmode="numeric"></label>
+    </div>
+    <label>Opening hours<input id="aHours" maxlength="60" placeholder="e.g. Daily 10:00–22:00"></label>
+    <fieldset><legend>What's inside</legend><div class="checks" id="aAm"></div></fieldset>
+    <label>Notes<textarea id="aNotes" rows="3" maxlength="600" placeholder="Tips for other parents"></textarea></label>
+    <p class="err" id="aErr"></p>
+    <div class="acts"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pink" id="aSave">Save room</button></div>
+  </form>
+</dialog>
+
+<script src="config.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
