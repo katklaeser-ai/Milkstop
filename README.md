@@ -1,6 +1,6 @@
-# Nursing Room Finder
+# MilkStop
 
-A phone-friendly web app for finding nursing rooms nearby. It shows rooms on a map, uses GPS to sort them by distance, and lets parents see what's inside each room and rate it. It can be installed on a phone's home screen like an app.
+MilkStop is a phone-friendly web app for finding nursing rooms nearby. It shows rooms on a map, uses GPS to sort them by distance, and lets parents see what's inside each room and rate it. It can be installed on a phone's home screen like an app.
 
 - **Map:** the official Singapore OneMap. You can switch to OpenStreetMap in `config.js` for other countries.
 - **GPS:** the "Near me" button sorts rooms by distance and gives walking directions through Google Maps.
@@ -22,7 +22,7 @@ Until step 5 is done, the app runs in **demo mode**: it works fully, but ratings
 ### 2. Hosting (GitHub Pages)
 1. Push this folder to a GitHub repository.
 2. In the repository, open **Settings → Pages**, choose **Deploy from a branch**, select `main` and `/ (root)`, and click **Save**.
-3. After a minute the app is live at `https://<your-username>.github.io/<repo-name>/`. Share that link. On a phone, use **Add to Home Screen** to install it.
+3. After a minute the app is live at `https://<your-username>.github.io/milkstop/`. Share that link. On a phone, use **Add to Home Screen** to install it.
 
 GPS needs `https`, which GitHub Pages provides automatically.
 

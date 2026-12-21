@@ -1,4 +1,4 @@
--- Nursing Room Finder: database setup.
+-- MilkStop: database setup.
 -- Paste this whole file into Supabase > SQL Editor and press Run (once).
 
 create table if not exists public.rooms (

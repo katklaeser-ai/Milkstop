@@ -1,6 +1,6 @@
 {
-  "name": "Nursing Room Finder",
-  "short_name": "Nursing Rooms",
+  "name": "MilkStop: find a nursing room",
+  "short_name": "MilkStop",
   "description": "Find and rate nursing rooms near you.",
   "start_url": "./",
   "scope": "./",

@@ -1,4 +1,4 @@
-/* Nursing Room Finder: map, GPS, search and ratings.
+/* MilkStop: map, GPS, search and ratings.
    Data comes from Supabase when config.js has keys (live mode),
    otherwise from data/rooms-sg.json with ratings kept on this device (demo mode). */
 (() => {

@@ -2,7 +2,7 @@
 // (ratings saved only on this phone) to live mode (everyone sees everything).
 // The "anon" key is meant to be public: it is safe to put in this file.
 window.APP_CONFIG = {
-  appName: "Nursing Room Finder",
+  appName: "MilkStop",
   supabaseUrl: "",      // e.g. "https://abcdefgh.supabase.co"
   supabaseAnonKey: "",  // Supabase > Project Settings > API > anon public key
   // Map tiles: "onemap" (official Singapore map) or "osm" (OpenStreetMap, worldwide)
