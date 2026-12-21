@@ -3,8 +3,8 @@
 // The "anon" key is meant to be public: it is safe to put in this file.
 window.APP_CONFIG = {
   appName: "MilkStop",
-  supabaseUrl: "",      // e.g. "https://abcdefgh.supabase.co"
-  supabaseAnonKey: "",  // Supabase > Project Settings > API > anon public key
+  supabaseUrl: "https://ewivmppqwuzwcnqmssxs.supabase.co",
+  supabaseAnonKey: "sb_publishable_8KT567Pm0aI1RqxbV8Yacw_yx0pmZi5", // public "publishable" key: safe to share
   // Map tiles: "onemap" (official Singapore map) or "osm" (OpenStreetMap, worldwide)
   tiles: "onemap",
   center: [1.3521, 103.8198],
