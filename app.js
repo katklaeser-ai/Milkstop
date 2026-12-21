@@ -17,7 +17,7 @@ const AMN = Object.fromEntries(AM);
 const KINDS = ["Shopping mall","Department store","MRT or bus interchange","Airport","Museum or library","Park or zoo","Hospital or clinic","Community centre","Other"];
 const SIZE = {S:"Small", M:"Medium", L:"Large"};
 
-const S = { rooms: [], reviews: [], must: new Set(), me: null, here: null, open: null, draft: null,
+const S = { rooms: [], reviews: [], photos: [], must: new Set(), me: null, here: null, open: null, draft: null,
             markers: new Map(), meMarker: null, picking: false, newLoc: null, store: null };
 
 /* ---------- data stores ---------- */
@@ -34,7 +34,13 @@ function demoStore() {
     async saveReview(r) { const all = LS.get("nrf.reviews", []).filter(x => !(x.room_id === r.room_id && x.user_id === r.user_id)); all.push(r); LS.set("nrf.reviews", all); },
     async deleteReview(roomId, uid) { LS.set("nrf.reviews", LS.get("nrf.reviews", []).filter(x => !(x.room_id === roomId && x.user_id === uid))); },
     async addRoom(room) { room.id = "local-" + Date.now(); const mine = LS.get("nrf.myRooms", []); mine.push(room); LS.set("nrf.myRooms", mine); return room; },
-    async report() { return true; }
+    async report() { return true; },
+    async photos() { return LS.get("nrf.photos", []); },
+    async addPhoto(roomId, blob) {
+      const url = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
+      const all = LS.get("nrf.photos", []); all.push({ room_id: roomId, user_id: await this.me(), url, created_at: new Date().toISOString() });
+      try { localStorage.setItem("nrf.photos", JSON.stringify(all)); } catch { throw new Error("full"); }
+    }
   };
 }
 
@@ -52,12 +58,22 @@ function supaStore() {
   return {
     live: true, sb,
     async rooms() { const { data, error } = await sb.from("rooms").select("*").limit(5000); if (error) throw error; return data; },
-    async reviews() { const { data, error } = await sb.from("reviews").select("room_id,user_id,stars,clean,privacy,comfort,body,nickname,created_at").limit(20000); if (error) throw error; return data; },
+    async reviews() { const { data, error } = await sb.from("reviews").select("room_id,user_id,stars,clean,privacy,comfort,body,nickname,amenities,created_at").limit(20000); if (error) throw error; return data; },
     async me() { const { data } = await sb.auth.getSession(); return (uid = data?.session?.user?.id || null); },
     async saveReview(r) { const id = await ensureUser(); r.user_id = id; const { error } = await sb.from("reviews").upsert({ ...r, user_id: id }, { onConflict: "room_id,user_id" }); if (error) throw error; return id; },
     async deleteReview(roomId) { const id = await ensureUser(); const { error } = await sb.from("reviews").delete().eq("room_id", roomId).eq("user_id", id); if (error) throw error; },
     async addRoom(room) { await ensureUser(); const { data, error } = await sb.from("rooms").insert(room).select().single(); if (error) throw error; return data; },
     async report(roomId, body) { await ensureUser(); const { error } = await sb.from("reports").insert({ room_id: roomId, body }); if (error) throw error; },
+    async photos() {
+      const { data, error } = await sb.from("photos").select("room_id,user_id,path,created_at").order("created_at", { ascending: false }).limit(5000); if (error) throw error;
+      return data.map(p => ({ ...p, url: sb.storage.from("room-photos").getPublicUrl(p.path).data.publicUrl }));
+    },
+    async addPhoto(roomId, blob) {
+      const id = await ensureUser();
+      const path = `${id}/${roomId.replace(/[^\w.-]/g, "_")}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const up = await sb.storage.from("room-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false }); if (up.error) throw up.error;
+      const { error } = await sb.from("photos").insert({ room_id: roomId, path }); if (error) throw error;
+    },
     ensureUser
   };
 }
@@ -98,6 +114,24 @@ function stats(id) {
   const avg = k => { const v = rs.map(r => r[k]).filter(Boolean); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
   return { n: rs.length, s: avg("stars"), c: avg("clean"), p: avg("privacy"), f: avg("comfort"), rs };
 }
+// What's inside: listed by guides/the person who added the room, plus what parents ticked when rating
+function inside(r) {
+  const n = new Map();
+  for (const a of r.amenities || []) n.set(a, 0);
+  for (const v of S.reviews) if (v.room_id === r.id) for (const a of v.amenities || []) if (AMN[a]) n.set(a, (n.get(a) || 0) + 1);
+  return n;
+}
+function roomPhotos(id) { return S.photos.filter(p => p.room_id === id); }
+async function shrink(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+    const sc = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.8));
+  } finally { URL.revokeObjectURL(src); }
+}
 function banner(msg) { $("banner").hidden = !msg; $("banner").textContent = msg || ""; }
 
 /* ---------- map ---------- */
@@ -129,7 +163,7 @@ function drawMarkers() {
 function filtered() {
   const q = $("q").value.trim().toLowerCase();
   let list = S.rooms.filter(r => {
-    for (const m of S.must) if (!(r.amenities || []).includes(m)) return false;
+    if (S.must.size) { const ins = inside(r); for (const m of S.must) if (!ins.has(m)) return false; }
     if (q && !q.split(/\s+/).every(w => [r.venue, r.area, r.address, r.spot, r.kind].join(" ").toLowerCase().includes(w))) return false;
     return true;
   }).map(r => ({ r, st: stats(r.id), d: S.here ? km(S.here, r) : null }));
@@ -143,12 +177,15 @@ function filtered() {
 function renderList() {
   const list = filtered();
   $("count").textContent = `${list.length} place${list.length === 1 ? "" : "s"}${S.here ? "" : " · tap Near me for distances"}`;
-  $("list").innerHTML = list.length ? list.map(({ r, st, d }) => `<li><button type="button" class="item" data-id="${esc(r.id)}">
-    <h3>${esc(r.venue)}</h3>${d != null ? `<span class="dist">${fmtKm(d)}</span>` : "<span></span>"}
+  $("list").innerHTML = list.length ? list.map(({ r, st, d }) => {
+    const ph = roomPhotos(r.id)[0], am = [...inside(r).keys()];
+    return `<li><button type="button" class="item${ph ? " hasph" : ""}" data-id="${esc(r.id)}">
+    ${ph ? `<img class="thumb" src="${esc(ph.url)}" alt="" loading="lazy">` : ""}
+    <span class="ib"><span class="it"><h3>${esc(r.venue)}</h3>${d != null ? `<span class="dist">${fmtKm(d)}</span>` : ""}</span>
     <span class="where">${esc(r.spot)}${r.area ? " · " + esc(r.area) : ""}</span>
-    <span class="rate">${st.n ? `<span class="stars" aria-label="${st.s.toFixed(1)} of 5 stars">${starStr(st.s)}</span>${st.s.toFixed(1)} <small>(${st.n})</small>` : `<small>No ratings yet, be the first</small>`}</span>
-    <span class="tags">${r.osm ? '<span class="tag osm">OpenStreetMap</span>' : ""}<span class="tag">${esc(r.kind)}</span>${r.room_count > 1 ? `<span class="tag">${esc(r.room_count)} rooms</span>` : ""}${(r.amenities || []).slice(0, 3).map(a => AMN[a] ? `<span class="tag">${AMN[a]}</span>` : "").join("")}</span>
-  </button></li>`).join("") + `<li class="credit">Starter data comes from public parenting guides and mall websites. Each room links to its source. Pins are approximate, so please suggest a fix if one is off.</li>` : `<li class="empty">No rooms match. Try fewer filters, or add one you know.</li>`;
+    <span class="rate">${st.n ? `<span class="stars" aria-label="${st.s.toFixed(1)} of 5 stars">${starStr(st.s)}</span>${st.s.toFixed(1)} <small>(${st.n} rating${st.n === 1 ? "" : "s"})</small>` : `<small class="new">New · no ratings yet</small>`}</span>
+    <span class="tags">${r.osm ? '<span class="tag osm">OpenStreetMap</span>' : ""}${r.room_count > 1 ? `<span class="tag">${esc(r.room_count)} rooms</span>` : ""}${am.slice(0, 4).map(a => `<span class="tag">${AMN[a]}</span>`).join("")}${am.length > 4 ? `<span class="tag">+${am.length - 4}</span>` : ""}${!am.length ? '<span class="tag dim">Facilities not listed yet</span>' : ""}</span></span>
+  </button></li>`; }).join("") + `<li class="credit">Starter data comes from public parenting guides and mall websites. Each room links to its source. Pins are approximate, so please suggest a fix if one is off.</li>` : `<li class="empty">No rooms match. Try fewer filters, or add one you know.</li>`;
 }
 function render() { renderList(); drawMarkers(); }
 
@@ -160,70 +197,148 @@ function openRoom(id) {
   const r = S.rooms.find(x => x.id === id); if (!r) return;
   S.open = id;
   const mine = S.reviews.find(x => x.room_id === id && x.user_id === S.me);
-  S.draft = { stars: mine?.stars || 0, clean: mine?.clean || 0, privacy: mine?.privacy || 0, comfort: mine?.comfort || 0, body: mine?.body || "", nickname: mine?.nickname || LS.get("nrf.nick", "") };
+  S.draft = { stars: mine?.stars || 0, clean: mine?.clean || 0, privacy: mine?.privacy || 0, comfort: mine?.comfort || 0, body: mine?.body || "",
+              nickname: mine?.nickname || LS.get("nrf.nick", ""), am: new Set(mine?.amenities || []), files: [] };
   drawRoom(); drawMarkers();
   if (!$("roomDlg").open) $("roomDlg").showModal();
+  $("roomDlg").scrollTop = 0;
   map.panTo([r.lat, r.lng], { animate: true });
+}
+function previews() {
+  const el = $("rPrev"); if (!el) return;
+  el.innerHTML = S.draft.files.map((f, i) => `<span class="pv"><img src="${f.url}" alt="Photo ${i + 1} to upload"><button type="button" class="pvx" data-rm="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join("");
+  $("rPhotoBtn").hidden = S.draft.files.length >= 3;
 }
 function drawRoom() {
   const r = S.rooms.find(x => x.id === S.open); if (!r) return;
-  const st = stats(r.id), has = new Set(r.amenities || []);
+  const st = stats(r.id), ins = inside(r), photos = roomPhotos(r.id);
   const mine = S.reviews.find(x => x.room_id === r.id && x.user_id === S.me);
   const d = S.here ? km(S.here, r) : null;
   const gmaps = `https://www.google.com/maps/dir/?api=1&destination=${r.lat},${r.lng}`;
   const src = safeUrl(r.source_url);
+  const known = AM.filter(([k]) => ins.has(k)), unknown = AM.filter(([k]) => !ins.has(k));
+  const who = k => { const n = ins.get(k); return n ? `<small>${n} parent${n === 1 ? "" : "s"}</small>` : `<small>${r.osm ? "map" : "guide"}</small>`; };
   $("roomBody").innerHTML = `
   <div class="sh"><div><h2 id="rTitle">${esc(r.venue)}</h2><p>${esc(r.kind)}${r.area ? " · " + esc(r.area) : ""}${d != null ? " · " + fmtKm(d) + " away" : ""}</p></div><button class="x" type="button" data-close aria-label="Close">×</button></div>
   <div class="sb">
+    ${photos.length ? `<div class="gal" aria-label="Photos">${photos.map((p, i) => `<button type="button" class="gi" data-ph="${i}"><img src="${esc(p.url)}" alt="Photo ${i + 1} of the nursing room" loading="lazy"></button>`).join("")}</div>`
+      : `<button type="button" class="nophoto" id="goPhoto"><span>📷</span><b>No photos yet</b><small>Been here? Add the first photo</small></button>`}
     <div class="where2"><small>Where to find it</small>${esc(r.spot || "Not described yet")}${r.address ? `<small style="margin-top:4px">${esc(r.address)}</small>` : ""}</div>
-    <div class="acts l"><a class="btn pink" href="${gmaps}" target="_blank" rel="noopener">Directions</a></div>
+    <div class="acts l"><a class="btn pink" href="${gmaps}" target="_blank" rel="noopener">Directions</a><button class="btn ghost" type="button" id="goRate">${mine ? "Edit my rating" : "Rate it"}</button></div>
     <div class="facts">
-      <div class="fact"><b>${st.n ? st.s.toFixed(1) + " ★" : "–"}</b><span>${st.n} rating${st.n === 1 ? "" : "s"}</span></div>
-      <div class="fact"><b>${esc(SIZE[r.size] || "–")}</b><span>${r.sqm ? esc(r.sqm) + " m²" : "Size"}</span></div>
-      <div class="fact"><b>${r.room_count ? esc(r.room_count) : "–"}</b><span>Rooms here</span></div>
-      <div class="fact"><b>${r.seats ? esc(r.seats) : "–"}</b><span>Nursing seats</span></div>
+      <div class="fact"><b>${st.n ? st.s.toFixed(1) + " ★" : "New"}</b><span>${st.n ? st.n + " rating" + (st.n === 1 ? "" : "s") : "No ratings yet"}</span></div>
+      <div class="fact"><b>${esc(SIZE[r.size] || "?")}</b><span>${r.sqm ? esc(r.sqm) + " m²" : "Size"}</span></div>
+      <div class="fact"><b>${r.room_count ? esc(r.room_count) : "?"}</b><span>Rooms here</span></div>
+      <div class="fact"><b>${r.seats ? esc(r.seats) : "?"}</b><span>Nursing seats</span></div>
     </div>
     ${r.hours ? `<p class="ok" style="margin:0">Open: ${esc(r.hours)}</p>` : ""}
-    <div><h3 class="h">What's inside</h3><ul class="am">${AM.map(([k, n]) => `<li class="${has.has(k) ? "" : "no"}">${n}</li>`).join("")}</ul>
-      <p class="src" style="margin:8px 0 0">✓ confirmed · ? not reported yet</p></div>
+    <div><h3 class="h">What's inside</h3>
+      ${known.length ? `<ul class="am">${known.map(([k, n]) => `<li>${n} ${who(k)}</li>`).join("")}</ul>` : `<p class="ok" style="margin:0 0 6px">Nobody has listed the facilities yet. If you've been here, tick what you saw when you rate it.</p>`}
+      ${unknown.length && known.length ? `<details class="unk"><summary>${unknown.length} more not reported yet</summary><ul class="am">${unknown.map(([, n]) => `<li class="no">${n}</li>`).join("")}</ul></details>` : ""}
+    </div>
     ${r.notes ? `<div><h3 class="h">Good to know</h3><p style="margin:0;white-space:pre-line">${esc(r.notes)}</p></div>` : ""}
     ${st.n ? `<div><h3 class="h">Parents' ratings</h3><div class="bars">${[["s","Overall"],["c","Clean"],["p","Privacy"],["f","Comfort"]].map(([k, l]) => `<div class="br"><span>${l}</span><div><i style="width:${(st[k] / 5 * 100).toFixed(0)}%"></i></div><span>${st[k] ? st[k].toFixed(1) : "–"}</span></div>`).join("")}</div></div>` : ""}
-    <div><h3 class="h">${mine ? "Your rating" : "Rate this room"}</h3>
+    <div id="rateBox" class="ratebox"><h3 class="h">${mine ? "Your rating" : "Been here? Rate it"}</h3>
       <div class="form" style="padding:0">
         <div class="pr">${pick("stars", "Overall")}${pick("clean", "Clean")}${pick("privacy", "Privacy")}${pick("comfort", "Comfort")}</div>
+        <fieldset><legend>What did you see inside?</legend><div class="amchips">${AM.map(([k, n]) => `<button type="button" class="chip sm" data-am="${k}" aria-pressed="${S.draft.am.has(k)}">${n}</button>`).join("")}</div></fieldset>
+        <div><b class="lbl">Photos (up to 3)</b><div class="pvs"><span id="rPrev"></span><button type="button" class="addph" id="rPhotoBtn" aria-label="Add photos">＋<small>Add photo</small></button></div>
+          <input type="file" id="rFile" accept="image/*" multiple hidden><p class="src" style="margin:4px 0 0">Please photograph the room only, with no people in the picture.</p></div>
         <label>Your review (optional)<textarea id="rBody" rows="3" maxlength="500" placeholder="Clean? Easy to find? Busy?">${esc(S.draft.body)}</textarea></label>
         <label>Your name (optional)<input id="rNick" maxlength="30" value="${esc(S.draft.nickname)}" placeholder="e.g. Mei's mum"></label>
         <p class="err" id="rErr"></p>
         <div class="acts">${mine ? '<button class="btn ghost sm" type="button" id="rDel">Remove</button>' : ""}<button class="btn pink" type="button" id="rSave">${mine ? "Update rating" : "Post rating"}</button></div>
       </div></div>
-    <div><h3 class="h">Reviews</h3><div>${st.rs.length ? st.rs.map(x => `<div class="rev"><span class="stars">${starStr(x.stars)}</span> <b>${esc(x.user_id === S.me ? "You" : x.nickname || "A parent")}</b> <small>${x.created_at ? new Date(x.created_at).toLocaleDateString() : ""}</small>${x.body ? `<p>${esc(x.body)}</p>` : ""}</div>`).join("") : '<p class="src" style="margin:0">No reviews yet.</p>'}</div></div>
+    <div><h3 class="h">Reviews</h3><div>${st.rs.length ? st.rs.map(x => `<div class="rev"><span class="stars">${starStr(x.stars)}</span> <b>${esc(x.user_id === S.me ? "You" : x.nickname || "A parent")}</b> <small>${x.created_at ? new Date(x.created_at).toLocaleDateString() : ""}</small>${x.body ? `<p>${esc(x.body)}</p>` : ""}</div>`).join("") : '<p class="src" style="margin:0">No reviews yet. Yours will be the first!</p>'}</div></div>
     <details><summary><b>Something wrong or out of date?</b></summary>
       <div class="form" style="padding:10px 0 0"><label>Tell us what to fix<textarea id="fixBody" rows="3" maxlength="600" placeholder="e.g. The room moved to Level 3, or the pin is on the wrong building"></textarea></label>
       <p class="err" id="fixErr"></p><div class="acts"><button class="btn ghost sm" type="button" id="fixSend">Send</button></div></div></details>
     <p class="src" style="margin:0">${r.osm ? "From OpenStreetMap volunteers. " : ""}${src ? `Source: <a href="${esc(src)}" target="_blank" rel="noopener">${esc(new URL(src).hostname.replace(/^www\./, ""))}</a>. ` : ""}Details can change, so check the mall directory if you're unsure.</p>
   </div>`;
+  previews();
 }
 
 async function saveReview(del) {
   const err = $("rErr"); err.textContent = "";
   S.draft.body = $("rBody").value.trim(); S.draft.nickname = $("rNick").value.trim();
-  if (!del && !S.draft.stars) { err.textContent = "Please pick an overall star rating."; return; }
+  const files = S.draft.files;
+  if (!del && !S.draft.stars && !files.length) { err.textContent = "Please pick an overall star rating."; return; }
   LS.set("nrf.nick", S.draft.nickname);
   const btn = del ? $("rDel") : $("rSave"); btn.disabled = true;
   try {
     if (del) { await S.store.deleteReview(S.open, S.me); }
     else {
-      const r = { room_id: S.open, user_id: S.me, stars: S.draft.stars, clean: S.draft.clean || null, privacy: S.draft.privacy || null, comfort: S.draft.comfort || null,
-                  body: S.draft.body.slice(0, 500), nickname: S.draft.nickname.slice(0, 30), created_at: new Date().toISOString() };
-      const id = await S.store.saveReview(r); if (id) S.me = id;
+      if (files.length) {
+        btn.textContent = "Uploading photos…";
+        for (const f of files) await S.store.addPhoto(S.open, f.blob);
+        files.forEach(f => URL.revokeObjectURL(f.url)); S.draft.files = [];
+        S.photos = await S.store.photos();
+      }
+      if (S.draft.stars) {
+        const r = { room_id: S.open, user_id: S.me, stars: S.draft.stars, clean: S.draft.clean || null, privacy: S.draft.privacy || null, comfort: S.draft.comfort || null,
+                    body: S.draft.body.slice(0, 500), nickname: S.draft.nickname.slice(0, 30), amenities: [...S.draft.am], created_at: new Date().toISOString() };
+        const id = await S.store.saveReview(r); if (id) S.me = id;
+      }
     }
     S.reviews = await S.store.reviews();
-    if (del) S.draft = { stars: 0, clean: 0, privacy: 0, comfort: 0, body: "", nickname: S.draft.nickname };
+    if (del) S.draft = { stars: 0, clean: 0, privacy: 0, comfort: 0, body: "", nickname: S.draft.nickname, am: new Set(), files: [] };
     drawRoom(); render();
+    $("rErr").textContent = ""; const ok = document.createElement("p"); ok.className = "ok"; ok.textContent = del ? "Your rating was removed." : "Thank you! Other parents can see it now."; $("rErr").after(ok);
   } catch (e) {
-    err.textContent = "Couldn't save your rating. Please check your connection and try again.";
-    btn.disabled = false;
+    err.textContent = e?.message === "full" ? "This phone's storage for demo photos is full." : "Couldn't save. Please check your connection and try again.";
+    btn.disabled = false; btn.textContent = "Try again";
   }
+}
+
+/* ---------- address search ---------- */
+async function geocode(q) {
+  if (CFG.geocoder !== "osm") {
+    try {
+      const u = "https://www.onemap.gov.sg/api/common/elastic/search?returnGeom=Y&getAddrDetails=Y&pageNum=1&searchVal=" + encodeURIComponent(q);
+      const js = await (await fetch(u)).json();
+      const out = (js.results || []).map(x => ({ lat: +x.LATITUDE, lng: +x.LONGITUDE,
+        label: x.SEARCHVAL && x.SEARCHVAL !== "NIL" ? x.SEARCHVAL : x.ADDRESS, sub: x.ADDRESS })).filter(x => isFinite(x.lat) && x.lat);
+      if (out.length) return dedupe(out);
+    } catch {}
+  }
+  const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=" + encodeURIComponent(q) + (CFG.geocodeCountry ? "&countrycodes=" + CFG.geocodeCountry : "");
+  const js = await (await fetch(u, { headers: { "Accept-Language": "en" } })).json();
+  return dedupe(js.map(x => ({ lat: +x.lat, lng: +x.lon, label: x.name || x.display_name.split(",")[0], sub: x.display_name })));
+}
+function dedupe(list) { const seen = new Set(); return list.filter(x => { const k = x.label + "|" + x.lat.toFixed(4); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 5); }
+function addrButton() {
+  const q = $("q").value.trim(), b = $("nearAddr");
+  $("addrRes").hidden = true;
+  b.hidden = q.length < 3; b.textContent = `📍 Find rooms near “${q}”`;
+}
+async function findAddress() {
+  const q = $("q").value.trim(); if (q.length < 3) return;
+  const b = $("nearAddr"), box = $("addrRes"); b.disabled = true; b.textContent = "Looking up the address…";
+  try {
+    const res = await geocode(q);
+    if (!res.length) { box.innerHTML = '<p class="src">No address found. Try a street name, building or 6-digit postal code.</p>'; box.hidden = false; }
+    else if (res.length === 1) useOrigin(res[0]);
+    else { S.addrHits = res; box.innerHTML = res.map((x, i) => `<button type="button" data-hit="${i}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></button>`).join(""); box.hidden = false; }
+  } catch { box.innerHTML = '<p class="err">Couldn\'t look up the address. Please check your connection.</p>'; box.hidden = false; }
+  b.disabled = false; b.textContent = `📍 Find rooms near “${q}”`; b.hidden = !box.hidden;
+}
+function setOriginMarker(kind) {
+  const html = kind === "gps" ? '<div class="me"></div>' : '<div class="home">📍</div>';
+  if (S.meMarker) S.meMarker.remove();
+  S.meMarker = L.marker([S.here.lat, S.here.lng], { icon: L.divIcon({ className: "", html, iconSize: [24, 24], iconAnchor: [12, kind === "gps" ? 12 : 24] }), interactive: false, zIndexOffset: 2000 }).addTo(map);
+}
+function useOrigin(x) {
+  S.here = { lat: x.lat, lng: x.lng }; S.hereKind = "addr";
+  $("q").value = ""; $("nearAddr").hidden = true; $("addrRes").hidden = true;
+  $("originTxt").textContent = "Nearest to: " + x.label; $("origin").hidden = false;
+  setOriginMarker("addr"); afterOrigin();
+}
+function afterOrigin() {
+  $("sort").value = "near"; renderList();
+  const near = filtered().slice(0, 3).map(x => [x.r.lat, x.r.lng]);
+  if (near.length) map.fitBounds(L.latLngBounds([[S.here.lat, S.here.lng], ...near]).pad(0.25), { maxZoom: 16 });
+  else map.setView([S.here.lat, S.here.lng], 15);
+  $("list").scrollTop = 0;
 }
 
 /* ---------- GPS ---------- */
@@ -232,13 +347,10 @@ function locate(quiet) {
   $("locateBtn").disabled = true;
   navigator.geolocation.getCurrentPosition(p => {
     $("locateBtn").disabled = false;
-    S.here = { lat: p.coords.latitude, lng: p.coords.longitude };
-    if (!S.meMarker) S.meMarker = L.marker([S.here.lat, S.here.lng], { icon: L.divIcon({ className: "", html: '<div class="me"></div>', iconSize: [20, 20], iconAnchor: [10, 10] }), interactive: false, zIndexOffset: 2000 }).addTo(map);
-    S.meMarker.setLatLng([S.here.lat, S.here.lng]);
-    $("sort").value = "near"; renderList();
-    const near = filtered().slice(0, 3).map(x => [x.r.lat, x.r.lng]);
-    if (near.length) map.fitBounds(L.latLngBounds([[S.here.lat, S.here.lng], ...near]).pad(0.25), { maxZoom: 16 });
-    else map.setView([S.here.lat, S.here.lng], 15);
+    S.here = { lat: p.coords.latitude, lng: p.coords.longitude }; S.hereKind = "gps";
+    setOriginMarker("gps");
+    $("originTxt").textContent = "Nearest to: your location"; $("origin").hidden = false;
+    afterOrigin();
     banner("");
   }, e => {
     $("locateBtn").disabled = false;
@@ -267,12 +379,23 @@ if (CFG.appName) { $("appName").textContent = CFG.appName; document.title = CFG.
 document.addEventListener("click", e => {
   const t = e.target.closest("button"); if (!t) return;
   if (t.dataset.close != null) { t.closest("dialog").close(); return; }
+  if (t.dataset.hit != null) { useOrigin(S.addrHits[+t.dataset.hit]); return; }
+  if (t.dataset.am) { const k = t.dataset.am; S.draft.am.has(k) ? S.draft.am.delete(k) : S.draft.am.add(k); t.setAttribute("aria-pressed", S.draft.am.has(k)); return; }
+  if (t.dataset.rm != null) { const f = S.draft.files.splice(+t.dataset.rm, 1)[0]; if (f) URL.revokeObjectURL(f.url); previews(); return; }
+  if (t.dataset.ph != null) { showPhoto(+t.dataset.ph); return; }
   if (t.classList.contains("chip")) { const k = t.dataset.k; S.must.has(k) ? S.must.delete(k) : S.must.add(k); t.setAttribute("aria-pressed", S.must.has(k)); renderList(); return; }
   if (t.classList.contains("item")) { openRoom(t.dataset.id); return; }
   if (t.dataset.pk) { const k = t.dataset.pk; S.draft[k] = +t.dataset.n;
     t.parentElement.querySelectorAll("button").forEach(b => { b.classList.toggle("on", +b.dataset.n <= S.draft[k]); b.setAttribute("aria-checked", +b.dataset.n === S.draft[k]); }); return; }
   switch (t.id) {
     case "rSave": saveReview(false); break;
+    case "nearAddr": findAddress(); break;
+    case "originX": S.here = null; S.hereKind = null; if (S.meMarker) { S.meMarker.remove(); S.meMarker = null; } $("origin").hidden = true; renderList(); break;
+    case "goRate": $("rateBox").scrollIntoView({ behavior: "smooth", block: "start" }); break;
+    case "goPhoto": $("rateBox").scrollIntoView({ behavior: "smooth", block: "start" }); $("rFile").click(); break;
+    case "rPhotoBtn": $("rFile").click(); break;
+    case "lbPrev": showPhoto(S.lb - 1); break;
+    case "lbNext": showPhoto(S.lb + 1); break;
     case "rDel": saveReview(true); break;
     case "locateBtn": locate(false); break;
     case "addBtn": $("aErr").textContent = ""; showLoc(); $("addDlg").showModal(); break;
@@ -293,9 +416,28 @@ document.addEventListener("click", e => {
     }
   }
 });
+function showPhoto(i) {
+  const ps = roomPhotos(S.open); if (!ps.length) return;
+  S.lb = (i + ps.length) % ps.length;
+  $("lbImg").src = ps[S.lb].url; $("lbCount").textContent = `${S.lb + 1} / ${ps.length}`;
+  $("lbPrev").hidden = $("lbNext").hidden = ps.length < 2;
+  if (!$("photoDlg").open) $("photoDlg").showModal();
+}
+$("photoDlg").addEventListener("keydown", e => { if (e.key === "ArrowLeft") showPhoto(S.lb - 1); if (e.key === "ArrowRight") showPhoto(S.lb + 1); });
+document.addEventListener("change", async e => {
+  if (e.target.id !== "rFile") return;
+  const picked = [...e.target.files].filter(f => f.type.startsWith("image/")).slice(0, 3 - S.draft.files.length);
+  e.target.value = "";
+  for (const f of picked) {
+    try { const blob = await shrink(f); if (blob) S.draft.files.push({ blob, url: URL.createObjectURL(blob) }); }
+    catch { $("rErr").textContent = "One photo couldn't be read. Please try a different one."; }
+  }
+  previews();
+});
 $("roomDlg").addEventListener("close", () => { S.open = null; drawMarkers(); });
-for (const id of ["q", "sort"]) $(id).addEventListener("input", renderList);
-$("searchForm").addEventListener("submit", e => { e.preventDefault(); const f = filtered(); if (f.length === 1) openRoom(f[0].r.id); else if (f.length) map.fitBounds(L.latLngBounds(f.map(x => [x.r.lat, x.r.lng])).pad(0.2), { maxZoom: 16 }); $("q").blur(); });
+$("sort").addEventListener("input", renderList);
+$("q").addEventListener("input", () => { renderList(); addrButton(); });
+$("searchForm").addEventListener("submit", e => { e.preventDefault(); const f = filtered(); if (!f.length || /^\d{6}$/.test($("q").value.trim())) { findAddress(); return; } if (f.length === 1) openRoom(f[0].r.id); else if (f.length) map.fitBounds(L.latLngBounds(f.map(x => [x.r.lat, x.r.lng])).pad(0.2), { maxZoom: 16 }); $("q").blur(); });
 
 $("addForm").addEventListener("submit", async e => {
   e.preventDefault(); const err = $("aErr"); err.textContent = "";
@@ -318,8 +460,8 @@ $("addForm").addEventListener("submit", async e => {
   S.store = live ? supaStore() : demoStore();
   if (!live) banner("Demo mode: your ratings are saved on this phone only until the database is connected.");
   try {
-    const [rooms, reviews, me] = await Promise.all([S.store.rooms(), S.store.reviews(), S.store.me()]);
-    S.rooms = rooms.filter(r => isFinite(r.lat) && isFinite(r.lng)); S.reviews = reviews; S.me = me;
+    const [rooms, reviews, me, photos] = await Promise.all([S.store.rooms(), S.store.reviews(), S.store.me(), S.store.photos().catch(() => [])]);
+    S.rooms = rooms.filter(r => isFinite(r.lat) && isFinite(r.lng)); S.reviews = reviews; S.me = me; S.photos = photos;
   } catch { banner("Couldn't load rooms. Please check your connection and reload."); }
   render();
   osmRooms().then(extra => {
@@ -330,7 +472,7 @@ $("addForm").addEventListener("submit", async e => {
   });
   try { const p = await navigator.permissions?.query({ name: "geolocation" }); if (p?.state === "granted") locate(true); } catch {}
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible" && S.store.live) { try { S.reviews = await S.store.reviews(); render(); if (S.open && !$("roomDlg").contains(document.activeElement)) drawRoom(); } catch {} }
+    if (document.visibilityState === "visible" && S.store.live) { try { [S.reviews, S.photos] = await Promise.all([S.store.reviews(), S.store.photos().catch(() => S.photos)]); render(); if (S.open && !$("roomDlg").contains(document.activeElement)) drawRoom(); } catch {} }
   });
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

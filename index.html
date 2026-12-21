@@ -41,8 +41,11 @@
 
   <section class="panel" aria-label="Nursing rooms">
     <form class="search" id="searchForm" role="search">
-      <input id="q" type="search" placeholder="Search a mall, area or MRT" aria-label="Search" autocomplete="off">
+      <input id="q" type="search" placeholder="Search a mall, address or postal code" aria-label="Search rooms or an address" autocomplete="off">
+      <button type="button" class="nearaddr" id="nearAddr" hidden></button>
+      <div class="addrres" id="addrRes" hidden></div>
     </form>
+    <div class="origin" id="origin" hidden><span id="originTxt"></span><button type="button" id="originX" aria-label="Clear location">×</button></div>
     <div class="chips" id="chips" aria-label="Must have"></div>
     <div class="listhead"><span id="count">Loading rooms…</span>
       <label class="sortl">Sort <select id="sort"><option value="near">Nearest</option><option value="top">Best rated</option><option value="most">Most reviewed</option><option value="az">A–Z</option></select></label>
@@ -52,6 +55,11 @@
 </main>
 
 <dialog id="roomDlg" class="sheet" aria-labelledby="rTitle"><div id="roomBody"></div></dialog>
+
+<dialog id="photoDlg" class="lb" aria-label="Photo">
+  <img id="lbImg" alt="Photo of the nursing room">
+  <div class="lbbar"><button class="x" type="button" id="lbPrev" aria-label="Previous photo">‹</button><span id="lbCount"></span><button class="x" type="button" id="lbNext" aria-label="Next photo">›</button><button class="x" type="button" data-close aria-label="Close">×</button></div>
+</dialog>
 
 <dialog id="addDlg" class="sheet" aria-labelledby="aTitle">
   <div class="sh"><h2 id="aTitle">Add a nursing room</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>

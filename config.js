@@ -9,6 +9,9 @@ window.APP_CONFIG = {
   tiles: "onemap",
   center: [1.3521, 103.8198],
   zoom: 12,
+  // Address search: "onemap" (Singapore addresses and postal codes) or "osm" (worldwide)
+  geocoder: "onemap",
+  geocodeCountry: "sg",
   // Also show nursing rooms that volunteers have mapped on OpenStreetMap
   showOpenStreetMap: true,
   // Area to load OpenStreetMap rooms for: [south, west, north, east]

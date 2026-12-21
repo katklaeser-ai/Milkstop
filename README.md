@@ -4,6 +4,8 @@ MilkStop is a phone-friendly web app for finding nursing rooms nearby. It shows 
 
 - **Map:** the official Singapore OneMap. You can switch to OpenStreetMap in `config.js` for other countries.
 - **GPS:** the "Near me" button sorts rooms by distance and gives walking directions through Google Maps.
+- **Find by address:** type a street, building or 6-digit postal code to see the rooms nearest to it.
+- **Photos and facilities:** parents add up to 3 photos and tick what they saw inside, so each room page fills up over time.
 - **Ratings:** overall, cleanliness, privacy and comfort, plus a short review. Each visitor has one rating per room and can change it. No sign-up is needed: the app signs people in anonymously behind the scenes.
 - **Adding rooms:** anyone can add a room, using their GPS or by moving a pin on the map, and anyone can report a correction.
 - **Starter data:** 28 real Singapore venues from public parenting guides and official mall and airport pages (see `data/rooms-sg.json`, which links each venue to its source). The app also loads rooms that volunteers have mapped on OpenStreetMap (`baby_feeding=yes|room`).
